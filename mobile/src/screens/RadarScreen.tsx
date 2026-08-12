@@ -10,6 +10,7 @@ import {
   type StyleSpecification,
 } from "@maplibre/maplibre-react-native";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useWeatherCtx } from "@/components/WeatherContext";
 import { useRadarFrames } from "@/hooks/useWeather";
 import { radarTileUrl } from "@/lib/radar/rainviewer";
@@ -52,6 +53,10 @@ export function RadarScreen({ alerts }: { alerts: WeatherAlert[] }) {
   const gps = useLocationStore((s) => s.gps);
   const { radarBasemap, setRadarBasemap, radarColor } = useSettings();
   const { data: radar } = useRadarFrames();
+  // The floating tab bar sits at `bottom: 14 + insets.bottom`, so the reserved
+  // gap below the map must grow by the same inset — otherwise the tab bar rides
+  // up over the play/pause controls on gesture-nav devices (tall bottom inset).
+  const insets = useSafeAreaInsets();
   const [frameIdx, setFrameIdx] = useState(0);
   // Open paused on the latest (current) frame; play restarts from the oldest.
   const [playing, setPlaying] = useState(false);
@@ -171,7 +176,7 @@ export function RadarScreen({ alerts }: { alerts: WeatherAlert[] }) {
         />
       </View>
 
-      <View style={s.mapWrap}>
+      <View style={[s.mapWrap, { marginBottom: 86 + insets.bottom }]}>
         <MapLibreMap style={{ flex: 1 }} mapStyle={baseStyle(radarBasemap)}>
           {/* Default to the device's true location; fall back to the forecast
              location only when GPS is unknown. */}
@@ -354,7 +359,9 @@ const s = StyleSheet.create({
     paddingBottom: 10,
   },
   title: { fontFamily: fonts.display, fontSize: 34, color: colors.fg },
-  mapWrap: { flex: 1, marginBottom: 86, overflow: "hidden" },
+  // marginBottom is applied inline (86 + safe-area inset) so the controls clear
+  // the floating tab bar on gesture-nav devices — see the useSafeAreaInsets call.
+  mapWrap: { flex: 1, overflow: "hidden" },
   legend: {
     position: "absolute",
     top: 10,
