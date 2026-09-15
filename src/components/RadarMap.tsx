@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import { useRadarFrames } from "@/hooks/useWeather";
 import { radarTileUrl, type RadarFrame } from "@/lib/radar/rainviewer";
+import { cartoTiles, CARTO_ATTRIBUTION } from "@/lib/radar/carto";
 import { useSettings } from "@/store/settings";
 import type { Coordinates, WeatherAlert } from "@/lib/nws";
 import { alertColor } from "@/lib/weather/alertColor";
@@ -16,25 +17,15 @@ interface Props {
   alerts: WeatherAlert[];
 }
 
-// CARTO basemaps — free raster tiles, no API key.
-const BASEMAP_PATH: Record<string, string> = {
-  dark: "dark_all",
-  light: "light_all",
-  voyager: "rastertiles/voyager",
-};
-
 function baseStyle(basemap: string): maplibregl.StyleSpecification {
-  const path = BASEMAP_PATH[basemap] ?? BASEMAP_PATH.dark;
   return {
     version: 8,
     sources: {
       carto: {
         type: "raster",
-        tiles: ["a", "b", "c", "d"].map(
-          (s) => `https://${s}.basemaps.cartocdn.com/${path}/{z}/{x}/{y}.png`,
-        ),
+        tiles: cartoTiles(basemap),
         tileSize: 256,
-        attribution: "© OpenStreetMap © CARTO",
+        attribution: CARTO_ATTRIBUTION,
       },
     },
     layers: [{ id: "carto", type: "raster", source: "carto" }],
@@ -83,7 +74,10 @@ export function RadarMap({ forecast, gps, viewingGps, alerts }: Props) {
       style: baseStyle(radarBasemap),
       center: [initCenter.lon, initCenter.lat],
       zoom: 7,
-      attributionControl: false,
+      // CARTO + OSM require visible attribution; keep it as the compact (i)
+      // toggle so it doesn't crowd the map controls. Text comes from the
+      // source's `attribution` (CARTO_ATTRIBUTION).
+      attributionControl: { compact: true },
       maxZoom: 12,
       minZoom: 3,
       // Keeps the GL buffer readable so screenshots/share-image work.

@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useWeatherCtx } from "@/components/WeatherContext";
 import { useRadarFrames } from "@/hooks/useWeather";
 import { radarTileUrl } from "@/lib/radar/rainviewer";
+import { cartoTiles, CARTO_ATTRIBUTION } from "@/lib/radar/carto";
 import { useLocationStore } from "@/store/locations";
 import { useSettings, type RadarBasemap } from "@/store/settings";
 import { alertColor } from "@/lib/weather/alertColor";
@@ -25,23 +26,15 @@ import { colors, fonts } from "@/theme";
  *  (which leaves no room to grab it) — the seek math uses the same inset. */
 const TRACK_PAD = 16;
 
-const BASEMAP_PATH: Record<RadarBasemap, string> = {
-  dark: "dark_all",
-  light: "light_all",
-  voyager: "rastertiles/voyager",
-};
-
 function baseStyle(basemap: RadarBasemap): StyleSpecification {
   return {
     version: 8,
     sources: {
       carto: {
         type: "raster",
-        tiles: ["a", "b", "c", "d"].map(
-          (s) => `https://${s}.basemaps.cartocdn.com/${BASEMAP_PATH[basemap]}/{z}/{x}/{y}.png`,
-        ),
+        tiles: cartoTiles(basemap),
         tileSize: 256,
-        attribution: "© OpenStreetMap © CARTO",
+        attribution: CARTO_ATTRIBUTION,
       },
     },
     layers: [{ id: "carto", type: "raster", source: "carto" }],
