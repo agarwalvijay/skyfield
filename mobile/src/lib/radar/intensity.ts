@@ -39,6 +39,33 @@ export function pixelLevel([r, g, b, a]: [number, number, number, number]): Rain
   return 1;
 }
 
+/**
+ * Rain-palette alpha from which a sub-precip echo counts as LIGHT SNOW, when the
+ * snow palette marks it as snow. The rain palette draws ~0–14 dBZ as a faint
+ * tan band whose alpha rises ~10 per dBZ to 190 just below light blue. For rain
+ * that band is not actionable, but light snow lives there: snow is far less
+ * reflective than rain at the same rate. 170 ≈ the top three dBZ steps.
+ * Calibrated on two Hoffman Estates cases: 2026-12-17 (snowing, per station,
+ * at 170–190) and 2026-12-16 (not snowing, ≤94 at the point).
+ */
+export const SNOW_LIGHT_MIN_ALPHA = 170;
+
+/**
+ * Level for one pixel, given the same pixel from both RainViewer palettes:
+ * `rain` (snow flag off; drives intensity) and `snow` (snow flag on; only used
+ * to recognise snow, which is the only thing it recolors). Without `snow` this
+ * is exactly `pixelLevel`.
+ */
+export function echoLevel(
+  rain: [number, number, number, number],
+  snow: [number, number, number, number] | null,
+): RainLevel {
+  const level = pixelLevel(rain);
+  if (level > 0 || !snow) return level;
+  const isSnow = rain.some((v, i) => v !== snow[i]);
+  return isSnow && rain[3] >= SNOW_LIGHT_MIN_ALPHA ? 1 : 0;
+}
+
 export function levelWord(level: RainLevel): string {
   switch (level) {
     case 4:

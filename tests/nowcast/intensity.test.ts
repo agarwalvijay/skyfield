@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { pixelLevel, levelWord, type RainLevel } from "@/lib/radar/intensity";
+import { echoLevel, pixelLevel, levelWord, SNOW_LIGHT_MIN_ALPHA, type RainLevel } from "@/lib/radar/intensity";
 
 type RGBA = [number, number, number, number];
 
@@ -60,4 +60,34 @@ describe("incident: 2026-06-24 Hoffman Estates tornado-warned storm", () => {
       expect(levelWord(lvl)).not.toBe("light");
     });
   }
+});
+
+/**
+ * Snow just below the light threshold (2026-12-17, see
+ * fixtures/2026-12-17-hoffman-light-snow). The rain palette draws it as faint
+ * tan, which pixelLevel drops; echoLevel keeps it as light snow when the snow
+ * palette marks the same pixel as snow and it is strong enough.
+ */
+describe("echoLevel — light snow below the rain-palette threshold", () => {
+  const tan = (a: number): RGBA => [210, 196, 139, a];
+  const snowPx: RGBA = [184, 248, 255, 255];
+
+  it("strong tan echo that the snow palette recolors → light", () => {
+    expect(echoLevel(tan(SNOW_LIGHT_MIN_ALPHA), snowPx)).toBe(1);
+    expect(echoLevel(tan(190), snowPx)).toBe(1);
+  });
+
+  it("weak snow wisp stays dry (the 2026-12-16 false alarm)", () => {
+    expect(echoLevel(tan(SNOW_LIGHT_MIN_ALPHA - 10), snowPx)).toBe(0);
+    expect(echoLevel(tan(94), snowPx)).toBe(0);
+  });
+
+  it("same tan in both palettes (rain or haze) stays dry", () => {
+    expect(echoLevel(tan(190), tan(190))).toBe(0);
+  });
+
+  it("never changes a real echo, and matches pixelLevel without a snow tile", () => {
+    expect(echoLevel([255, 140, 0, 255], [255, 140, 0, 255])).toBe(3);
+    expect(echoLevel(tan(190), null)).toBe(0);
+  });
 });

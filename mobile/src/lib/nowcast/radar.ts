@@ -1,7 +1,7 @@
 import type { Coordinates } from "@/lib/nws";
 import { getRadarFrames, type RadarFrame } from "@/lib/radar/rainviewer";
 import { fetchTile, tileForPoint, type DecodedTile } from "@/lib/radar/sampleTile";
-import { levelWord, pixelLevel, type RainLevel } from "@/lib/radar/intensity";
+import { echoLevel, levelWord, type RainLevel } from "@/lib/radar/intensity";
 import type { Nowcast, NowcastInterval } from "./openmeteo";
 
 const Z = 7; // RainViewer free max zoom
@@ -16,10 +16,20 @@ const Z = 7; // RainViewer free max zoom
  * the opposite way (near-white = FAINTEST), which `pixelLevel` would read as an
  * extreme white storm core — "Intense rain" under a trace of snow (2026-12-16).
  * With snow=0 every echo uses the one reflectivity ramp pixelLevel is calibrated
- * for. The snow=1 tile is only used to tell snow from rain (see echoType).
+ * for. The snow=1 tile is only used to recognise snow (see echoLevel, echoType).
  */
 function tileUrl(host: string, frame: RadarFrame, x: number, y: number, snowPalette = false): string {
   return `${host}${frame.path}/256/${Z}/${x}/${y}/4/0_${snowPalette ? 1 : 0}.png`;
+}
+
+/** One radar frame, read as intensity levels (both palettes combined). */
+interface LevelGrid {
+  level(x: number, y: number): RainLevel;
+}
+
+function levelGrid(rain: DecodedTile | null, snow: DecodedTile | null): LevelGrid | null {
+  if (!rain) return null;
+  return { level: (x, y) => echoLevel(rain.at(x, y), snow ? snow.at(x, y) : null) };
 }
 
 /**
@@ -40,9 +50,9 @@ function echoType(
     for (let y = py - radius; y <= py + radius; y++) {
       for (let x = px - radius; x <= px + radius; x++) {
         const c = tile.at(x, y);
-        if (pixelLevel(c) === 0) continue;
-        total++;
         const s = snowTile.at(x, y);
+        if (echoLevel(c, s) === 0) continue;
+        total++;
         if (c.some((v, i) => v !== s[i])) snow++;
       }
     }
@@ -54,11 +64,11 @@ function echoType(
 /** Highest level in a 3×3 ring of radius `r` px around (cx, cy). Sampling a
  *  small neighborhood instead of a single pixel avoids radar gaps/noise reading
  *  as "dry" — critical when projecting whether rain will continue or clear. */
-function ringMax(tile: DecodedTile, cx: number, cy: number, r: number): RainLevel {
+function ringMax(grid: LevelGrid, cx: number, cy: number, r: number): RainLevel {
   let max: RainLevel = 0;
   for (const ox of [-r, 0, r]) {
     for (const oy of [-r, 0, r]) {
-      const lvl = pixelLevel(tile.at(cx + ox, cy + oy));
+      const lvl = grid.level(cx + ox, cy + oy);
       if (lvl > max) max = lvl;
     }
   }
@@ -66,8 +76,8 @@ function ringMax(tile: DecodedTile, cx: number, cy: number, r: number): RainLeve
 }
 
 /** Highest level among the point pixel + a ring ~20km around it. */
-function neighborhoodLevel(tile: DecodedTile, px: number, py: number): RainLevel {
-  return ringMax(tile, px, py, 18);
+function neighborhoodLevel(grid: LevelGrid, px: number, py: number): RainLevel {
+  return ringMax(grid, px, py, 18);
 }
 
 /**
@@ -81,7 +91,7 @@ function neighborhoodLevel(tile: DecodedTile, px: number, py: number): RainLevel
  * unknown (can't orient). `(cx,cy)` is the upwind source; px coords.
  */
 function trackMax(
-  tile: DecodedTile,
+  grid: LevelGrid,
   cx: number,
   cy: number,
   dx: number,
@@ -90,7 +100,7 @@ function trackMax(
   crossHalf: number,
 ): RainLevel {
   const speed = Math.hypot(dx, dy);
-  if (speed < 0.75) return ringMax(tile, cx, cy, crossHalf);
+  if (speed < 0.75) return ringMax(grid, cx, cy, crossHalf);
   const ux = dx / speed;
   const uy = dy / speed;
   const nx = -uy; // unit perpendicular to motion
@@ -100,7 +110,7 @@ function trackMax(
     for (let c = -crossHalf; c <= crossHalf; c++) {
       const sx = Math.round(cx + a * ux + c * nx);
       const sy = Math.round(cy + a * uy + c * ny);
-      const lvl = pixelLevel(tile.at(sx, sy));
+      const lvl = grid.level(sx, sy);
       if (lvl > max) max = lvl;
     }
   }
@@ -109,8 +119,7 @@ function trackMax(
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-const lvlAt = (t: DecodedTile | null, x: number, y: number): number =>
-  t ? pixelLevel(t.at(x, y)) : 0;
+const lvlAt = (g: LevelGrid | null, x: number, y: number): number => (g ? g.level(x, y) : 0);
 
 interface Motion {
   dx: number;
@@ -145,8 +154,8 @@ interface Candidate {
  * small components away.
  */
 function matchMotion(
-  prev: DecodedTile | null,
-  now: DecodedTile | null,
+  prev: LevelGrid | null,
+  now: LevelGrid | null,
   cx: number,
   cy: number,
   half: number,
@@ -196,8 +205,8 @@ function matchMotion(
 }
 
 function estimateAtCenter(
-  prev: DecodedTile | null,
-  now: DecodedTile | null,
+  prev: LevelGrid | null,
+  now: LevelGrid | null,
   cx: number,
   cy: number,
   w: number,
@@ -211,7 +220,7 @@ function estimateAtCenter(
   return motion;
 }
 
-function nearbyCandidates(tile: DecodedTile, px: number, py: number): Candidate[] {
+function nearbyCandidates(grid: LevelGrid, px: number, py: number): Candidate[] {
   const candidates: Candidate[] = [];
   const radius = 48;
   const step = 4;
@@ -219,7 +228,7 @@ function nearbyCandidates(tile: DecodedTile, px: number, py: number): Candidate[
     for (let x = px - radius; x <= px + radius; x += step) {
       const distance = Math.hypot(x - px, y - py);
       if (distance > radius) continue;
-      const level = ringMax(tile, x, y, 1);
+      const level = ringMax(grid, x, y, 1);
       if (level === 0) continue;
       candidates.push({ x, y, level, distance });
     }
@@ -246,8 +255,8 @@ function aimingScore(motion: Motion, px: number, py: number, level: RainLevel): 
 }
 
 function estimateMotion(
-  prev: DecodedTile | null,
-  now: DecodedTile | null,
+  prev: LevelGrid | null,
+  now: LevelGrid | null,
   px: number,
   py: number,
   nowLevel: RainLevel,
@@ -294,17 +303,18 @@ export async function getRadarNowcast(
   const { x, y, px, py } = tileForPoint(lat, lon, Z);
   const now = Date.now();
 
-  const [tiles, snowTile] = await Promise.all([
-    Promise.all(
-      frames.map((f) => fetchTile(tileUrl(radar.host, f, x, y), signal).catch(() => null)),
-    ),
-    fetchTile(tileUrl(radar.host, frames[frames.length - 1], x, y, true), signal).catch(() => null),
+  const fetchFrame = (f: RadarFrame, snowPalette: boolean) =>
+    fetchTile(tileUrl(radar.host, f, x, y, snowPalette), signal).catch(() => null);
+  const [tiles, snowTiles] = await Promise.all([
+    Promise.all(frames.map((f) => fetchFrame(f, false))),
+    Promise.all(frames.map((f) => fetchFrame(f, true))),
   ]);
   if (tiles.every((t) => t === null)) return null;
-  const precipType = echoType(tiles[tiles.length - 1], snowTile, px, py);
+  const grids = tiles.map((t, i) => levelGrid(t, snowTiles[i]));
+  const precipType = echoType(tiles[tiles.length - 1], snowTiles[snowTiles.length - 1], px, py);
 
   const intervals: NowcastInterval[] = frames.map((f, i) => {
-    const tile = tiles[i];
+    const tile = grids[i];
     // Tight neighborhood max (not a single pixel): radar has speckle/dropouts, so
     // one dead pixel at the point shouldn't under-report intensity when the cell
     // around you is heavy. r=1 ≈ the immediate ~1–2 km.
@@ -328,8 +338,8 @@ export async function getRadarNowcast(
   const prevLevel = (intervals[prevIdx]?.precipMm ?? 0) as RainLevel;
   const trend = nowLevel - prevLevel;
 
-  const latestTile = tiles[nowIdx];
-  const prevTile = tiles[Math.max(0, nowIdx - 1)];
+  const latestTile = grids[nowIdx];
+  const prevTile = grids[Math.max(0, nowIdx - 1)];
   const nearby = latestTile ? neighborhoodLevel(latestTile, px, py) : 0;
   const hasNearby = nearby > 0;
 
