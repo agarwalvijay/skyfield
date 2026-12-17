@@ -7,6 +7,9 @@ export type RainLevel = 0 | 1 | 2 | 3 | 4; // none, light, moderate, heavy, inte
 export function pixelLevel([r, g, b, a]: [number, number, number, number]): RainLevel {
   if (a < 40) return 0; // transparent / faint anti-alias edge = no echo
 
+  // RAIN palette only (RainViewer snow flag OFF). The snow palette runs the other
+  // way — near-white is its faintest echo — and would read as "intense" here.
+
   // EXTREME band — the heaviest returns sit ABOVE red in scheme 4 as
   // magenta/pink/purple and white cores. These must be checked FIRST: pink is
   // high-red+high-blue (so it sneaks past the red/orange/blue tests and used to

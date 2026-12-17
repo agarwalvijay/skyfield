@@ -6,11 +6,49 @@ import type { Nowcast, NowcastInterval } from "./openmeteo";
 
 const Z = 7; // RainViewer free max zoom
 
-function tileUrl(host: string, frame: RadarFrame, x: number, y: number): string {
-  // color scheme 4, NO smoothing (0_1): smoothed tiles paint soft grey halos
-  // around echoes that misclassify as precip. The map display uses smoothing
-  // for looks; sampling uses crisp tiles for accurate pixel→intensity.
-  return `${host}${frame.path}/256/${Z}/${x}/${y}/4/0_1.png`;
+/**
+ * Sampling tile: color scheme 4, options `{smooth}_{snow}`.
+ *
+ * smooth=0: smoothed tiles paint soft grey halos around echoes that misclassify
+ * as precip. The map display uses smoothing for looks; sampling uses crisp tiles.
+ *
+ * snow=0 for INTENSITY: snow=1 recolors snow with a separate palette that runs
+ * the opposite way (near-white = FAINTEST), which `pixelLevel` would read as an
+ * extreme white storm core — "Intense rain" under a trace of snow (2026-12-16).
+ * With snow=0 every echo uses the one reflectivity ramp pixelLevel is calibrated
+ * for. The snow=1 tile is only used to tell snow from rain (see echoType).
+ */
+function tileUrl(host: string, frame: RadarFrame, x: number, y: number, snowPalette = false): string {
+  return `${host}${frame.path}/256/${Z}/${x}/${y}/4/0_${snowPalette ? 1 : 0}.png`;
+}
+
+/**
+ * Rain or snow, per the radar itself: the two palettes render rain identically
+ * and only recolor snow, so an echo whose color differs between them is snow.
+ * Majority vote over the closest echoes to the point (at it, else nearby).
+ */
+function echoType(
+  tile: DecodedTile | null,
+  snowTile: DecodedTile | null,
+  px: number,
+  py: number,
+): "rain" | "snow" {
+  if (!tile || !snowTile) return "rain";
+  for (const radius of [2, 18, 48]) {
+    let snow = 0;
+    let total = 0;
+    for (let y = py - radius; y <= py + radius; y++) {
+      for (let x = px - radius; x <= px + radius; x++) {
+        const c = tile.at(x, y);
+        if (pixelLevel(c) === 0) continue;
+        total++;
+        const s = snowTile.at(x, y);
+        if (c.some((v, i) => v !== s[i])) snow++;
+      }
+    }
+    if (total > 0) return snow * 2 > total ? "snow" : "rain";
+  }
+  return "rain";
 }
 
 /** Highest level in a 3×3 ring of radius `r` px around (cx, cy). Sampling a
@@ -256,10 +294,14 @@ export async function getRadarNowcast(
   const { x, y, px, py } = tileForPoint(lat, lon, Z);
   const now = Date.now();
 
-  const tiles = await Promise.all(
-    frames.map((f) => fetchTile(tileUrl(radar.host, f, x, y), signal).catch(() => null)),
-  );
+  const [tiles, snowTile] = await Promise.all([
+    Promise.all(
+      frames.map((f) => fetchTile(tileUrl(radar.host, f, x, y), signal).catch(() => null)),
+    ),
+    fetchTile(tileUrl(radar.host, frames[frames.length - 1], x, y, true), signal).catch(() => null),
+  ]);
   if (tiles.every((t) => t === null)) return null;
+  const precipType = echoType(tiles[tiles.length - 1], snowTile, px, py);
 
   const intervals: NowcastInterval[] = frames.map((f, i) => {
     const tile = tiles[i];
@@ -273,7 +315,7 @@ export async function getRadarNowcast(
       precipMm: level, // 0–4 intensity used as bar height
       snowCm: 0,
       probability: 0,
-      type: level > 0 ? "rain" : "none",
+      type: level > 0 ? precipType : "none",
       wet: level > 0,
     };
   });
@@ -312,7 +354,7 @@ export async function getRadarNowcast(
         precipMm: level,
         snowCm: 0,
         probability: 0,
-        type: level > 0 ? "rain" : "none",
+        type: level > 0 ? precipType : "none",
         wet: level > 0,
         estimated: true,
       });
@@ -337,22 +379,23 @@ export async function getRadarNowcast(
     precipitatingNow = true;
     const word = cap(levelWord(nowLevel));
     if (clearIdx === 0) {
-      summary = `${word} rain now — clearing in ~10 min`;
+      summary = `${word} ${precipType} now — clearing in ~10 min`;
     } else if (clearIdx > 0) {
-      summary = `${word} rain now — easing, clearing in ~${(clearIdx + 1) * 10} min`;
+      summary = `${word} ${precipType} now — easing, clearing in ~${(clearIdx + 1) * 10} min`;
     } else if (trend >= 1 || (futureLevels.length && futureLevels[futureLevels.length - 1] > nowLevel)) {
-      summary = `${word} rain now — building`;
+      summary = `${word} ${precipType} now — building`;
     } else if (trend <= -1) {
-      summary = `${word} rain now — slowly easing`;
+      summary = `${word} ${precipType} now — slowly easing`;
     } else {
-      summary = `${word} rain now — continuing`;
+      summary = `${word} ${precipType} now — continuing`;
     }
   } else if (firstWet >= 0) {
     const arriving = futureLevels[firstWet];
-    summary = `${cap(levelWord(arriving))} rain reaching you in ~${(firstWet + 1) * 10} min`;
+    summary = `${cap(levelWord(arriving))} ${precipType} reaching you in ~${(firstWet + 1) * 10} min`;
     precipitatingNow = false;
   } else if (nearby >= 1) {
-    summary = nearby >= 3 ? "Heavy showers nearby" : "Showers nearby";
+    const noun = precipType === "snow" ? "snow" : "showers";
+    summary = nearby >= 3 ? `Heavy ${noun} nearby` : `${cap(noun)} nearby`;
   } else {
     summary = "No rain on radar right now";
   }
@@ -361,7 +404,7 @@ export async function getRadarNowcast(
     intervals,
     summary,
     title: "Radar nowcast",
-    type: nowLevel >= 1 || nearby >= 1 || firstWet >= 0 ? "rain" : "none",
+    type: nowLevel >= 1 || nearby >= 1 || firstWet >= 0 ? precipType : "none",
     precipitatingNow,
     hasNearby,
     hasArriving: firstWet >= 0,
