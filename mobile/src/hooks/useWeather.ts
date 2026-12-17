@@ -1,5 +1,7 @@
+import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  currentHours,
   getActiveAlerts,
   getCurrentConditions,
   getForecast,
@@ -10,6 +12,7 @@ import {
   getPointMeta,
   severityRank,
   type Coordinates,
+  type HourlyPeriod,
   type PointMeta,
 } from "@/lib/nws";
 import { getRadarFrames } from "@/lib/radar/rainviewer";
@@ -50,12 +53,28 @@ export function useForecast(meta: PointMeta | undefined) {
   });
 }
 
+/** Start of the current clock hour (epoch ms); re-renders only when it changes. */
+function useHourStart(): number {
+  const read = () => Math.floor(Date.now() / 3_600_000) * 3_600_000;
+  const [hour, setHour] = useState(read);
+  useEffect(() => {
+    const id = setInterval(() => setHour(read()), 1000 * 30);
+    return () => clearInterval(id);
+  }, []);
+  return hour;
+}
+
+/** Hourly forecast from the current hour on (first entry is "Now"). */
 export function useHourly(meta: PointMeta | undefined) {
+  const hour = useHourStart();
+  const select = useCallback((periods: HourlyPeriod[]) => currentHours(periods, hour), [hour]);
   return useQuery({
     queryKey: ["hourly", meta?.gridId, meta?.gridX, meta?.gridY],
     queryFn: ({ signal }) => getHourlyForecast(meta!, signal),
+    select,
     enabled: !!meta,
     staleTime: 1000 * 60 * 15,
+    refetchInterval: 1000 * 60 * 15,
   });
 }
 

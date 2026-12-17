@@ -22,3 +22,13 @@ export async function getHourlyForecast(
   const data = await nwsFetch<PeriodsResponse<HourlyPeriod>>(meta.forecastHourlyUrl, { signal });
   return data.properties.periods;
 }
+
+/**
+ * Drop hours that have already ended, so the first entry is the current hour.
+ * NWS starts the list at the hour it was fetched, but screens label the first
+ * entry "Now" and may be showing a copy cached hours ago (app left open, or
+ * offline).
+ */
+export function currentHours(periods: HourlyPeriod[], nowMs: number): HourlyPeriod[] {
+  return periods.filter((p) => Date.parse(p.endTime) > nowMs);
+}
