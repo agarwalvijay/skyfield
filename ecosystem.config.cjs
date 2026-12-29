@@ -9,6 +9,8 @@ module.exports = {
     {
       name: "skyfield",
       script: "server.js",
+      // set by deploy/server-deploy.sh; other apps on the server keep their own
+      interpreter: process.env.APP_NODE || "node",
       cwd: __dirname,
       exec_mode: "fork",
       instances: 1,
